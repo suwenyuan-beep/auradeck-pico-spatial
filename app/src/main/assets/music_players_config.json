@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "defaultFallbackPackage": "com.netease.cloudmusic",
+  "description": "当系统限制读取已安装应用列表时，使用此配置文件中的预设音源包名尝试直接唤起（也可在 /sdcard/Android/data/com.yuha.auradeck/files/music_players_config.json 覆盖配置）",
+  "configuredPlayers": [
+    {
+      "sourceId": "netease",
+      "displayName": "网易云音乐",
+      "packageName": "com.netease.cloudmusic"
+    },
+    {
+      "sourceId": "qqmusic",
+      "displayName": "QQ 音乐",
+      "packageName": "com.tencent.qqmusic"
+    },
+    {
+      "sourceId": "soda",
+      "displayName": "汽水音乐",
+      "packageName": "com.luna.music"
+    },
+    {
+      "sourceId": "kugou",
+      "displayName": "酷狗音乐",
+      "packageName": "com.kugou.android"
+    },
+    {
+      "sourceId": "kuwo",
+      "displayName": "酷我音乐",
+      "packageName": "cn.kuwo.player"
+    },
+    {
+      "sourceId": "applemusic",
+      "displayName": "Apple Music",
+      "packageName": "com.apple.android.music"
+    },
+    {
+      "sourceId": "spotify",
+      "displayName": "Spotify",
+      "packageName": "com.spotify.music"
+    }
+  ]
+}

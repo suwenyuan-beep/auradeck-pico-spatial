@@ -1,0 +1,185 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+
+    <!-- Android 11+ package visibility for background music apps in Shared Space -->
+    <queries>
+        <package android:name="com.netease.cloudmusic" />
+        <package android:name="com.tencent.qqmusic" />
+        <package android:name="com.luna.music" />
+        <package android:name="com.kugou.android" />
+        <package android:name="cn.kuwo.player" />
+        <package android:name="com.apple.android.music" />
+        <package android:name="com.spotify.music" />
+        <intent>
+            <action android:name="android.intent.action.MEDIA_BUTTON" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.MUSIC_PLAYER" />
+        </intent>
+        <intent>
+            <action android:name="android.media.browse.MediaBrowserService" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.APP_MUSIC" />
+        </intent>
+    </queries>
+
+    <application
+        android:name=".platform.SpatialApplication"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="@xml/backup_rules"
+        android:icon="@mipmap/ic_spatial_launcher"
+        android:label="@string/app_name"
+        android:roundIcon="@mipmap/ic_spatial_launcher"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.VinylPlayerTheme"
+        android:usesCleartextTraffic="true"
+        tools:targetApi="31">
+
+        <meta-data
+            android:name="com.pico.spatial.SPATIAL_APP"
+            android:value="true" />
+
+        <!-- Primary Startup Window: Planar Main Hub UI (with Cold-Start Splash Screen) -->
+        <activity
+            android:name=".platform.LaunchActivity"
+            android:configChanges="screenLayout|screenSize|smallestScreenSize|orientation"
+            android:exported="true"
+            android:theme="@style/Theme.VinylPlayerTheme">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+
+            <meta-data
+                android:name="pico.spatial.windowcontainer.id"
+                android:value="main" />
+
+            <!-- WindowContainer's form: 1 = Planar -->
+            <meta-data
+                android:name="pico.spatial.windowcontainer.style"
+                android:value="1" />
+
+            <meta-data
+                android:name="pico.spatial.windowcontainer.defaultsize"
+                android:value="1040x680" />
+
+            <meta-data
+                android:name="pico.spatial.windowcontainer.materialbackground"
+                android:value="0" />
+
+            <meta-data
+                android:name="pico.spatial.windowcontainer.captionbar"
+                android:value="0" />
+        </activity>
+
+        <!-- Secondary Planar Main Hub Window: Summoned to the RIGHT of the 3D Volumetric Player -->
+        <activity
+            android:name=".platform.MainHubWindowActivity"
+            android:configChanges="screenLayout|screenSize|smallestScreenSize|orientation"
+            android:exported="false"
+            android:theme="@style/Theme.VinylPlayerTheme">
+            <meta-data
+                android:name="pico.spatial.windowcontainer.id"
+                android:value="MainHubSummonWindow" />
+            <meta-data
+                android:name="pico.spatial.windowcontainer.style"
+                android:value="1" />
+            <meta-data
+                android:name="pico.spatial.windowcontainer.defaultsize"
+                android:value="1040x680" />
+            <meta-data
+                android:name="pico.spatial.windowcontainer.materialbackground"
+                android:value="0" />
+            <meta-data
+                android:name="pico.spatial.windowcontainer.captionbar"
+                android:value="0" />
+        </activity>
+
+        <!-- Secondary Volumetric Window: 3D Player Component (placed to the LEFT of Main Hub) -->
+        <activity
+            android:name=".platform.VinylTurntableWindowActivity"
+            android:configChanges="screenLayout|screenSize|smallestScreenSize|orientation"
+            android:exported="false"
+            android:theme="@style/Theme.VinylPlayerTheme">
+            <meta-data
+                android:name="pico.spatial.windowcontainer.id"
+                android:value="VinylTurntableWindow" />
+            <!-- WindowContainer's form: 2 = Volumetric (3D volume) -->
+            <meta-data
+                android:name="pico.spatial.windowcontainer.style"
+                android:value="2" />
+            <meta-data
+                android:name="pico.spatial.windowcontainer.defaultsize"
+                android:value="640x427x427" />
+            <meta-data
+                android:name="pico.spatial.windowcontainer.resizetype"
+                android:value="2" />
+            <meta-data
+                android:name="pico.spatial.windowcontainer.volumebasepanel"
+                android:value="1" />
+            <meta-data
+                android:name="pico.spatial.windowcontainer.volumealignment"
+                android:value="0" />
+            <meta-data
+                android:name="pico.spatial.windowcontainer.materialbackground"
+                android:value="0" />
+            <meta-data
+                android:name="pico.spatial.windowcontainer.captionbar"
+                android:value="0" />
+        </activity>
+
+        <!-- Secondary Multi-Window Activity: Floating 3D Desktop Lyric Capsule -->
+        <activity
+            android:name=".platform.DesktopLyricWindowActivity"
+            android:configChanges="screenLayout|screenSize|smallestScreenSize|orientation"
+            android:exported="false"
+            android:theme="@style/Theme.VinylPlayerTheme">
+            <meta-data
+                android:name="pico.spatial.windowcontainer.id"
+                android:value="DesktopLyricWindow" />
+            <meta-data
+                android:name="pico.spatial.windowcontainer.style"
+                android:value="1" />
+            <meta-data
+                android:name="pico.spatial.windowcontainer.defaultsize"
+                android:value="640x148" />
+            <!-- Transparent background so 3D extruded text and glass bubble float seamlessly -->
+            <meta-data
+                android:name="pico.spatial.windowcontainer.materialbackground"
+                android:value="0" />
+            <meta-data
+                android:name="pico.spatial.windowcontainer.captionbar"
+                android:value="0" />
+        </activity>
+
+        <!-- Secondary Spatial Activity Stub -->
+        <activity
+            android:name=".platform.SecondaryWindowActivity"
+            android:exported="false"
+            android:theme="@style/Theme.VinylPlayerTheme" />
+
+        <!-- NotificationListenerService for MediaSessionManager binding and Car Bluetooth / Status-Bar Lyrics -->
+        <service
+            android:name=".platform.MusicNotificationListenerService"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+
+        <meta-data android:name="icon.3d.list" android:resource="@array/icon_3d_list" />
+        <meta-data android:name="icon.sdf.list" android:resource="@array/icon_sdf_list" />
+    </application>
+
+</manifest>

@@ -1,0 +1,18 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+  <!-- Rounded white badge -->
+  <path
+      android:fillColor="#FFFFFFFF"
+      android:pathData="M5,2h14c1.66,0 3,1.34 3,3v14c0,1.66 -1.34,3 -3,3H5c-1.66,0 -3,-1.34 -3,-3V5c0,-1.66 1.34,-3 3,-3z"/>
+  <!-- QQ Music yellow outer aura note -->
+  <path
+      android:fillColor="#FFFAC726"
+      android:pathData="M14.5,5.5c-0.7,0 -1.25,0.55 -1.25,1.25v6.55c-0.55,-0.25 -1.18,-0.35 -1.85,-0.22c-1.65,0.32 -2.8,1.72 -2.5,3.15c0.3,1.42 1.88,2.32 3.53,2c1.48,-0.28 2.52,-1.45 2.52,-2.73V9.55l2.25,0.68c0.62,0.18 1.25,-0.28 1.25,-0.92V7.95c0,-0.48 -0.32,-0.9 -0.78,-1.03L14.8,5.58C14.7,5.53 14.6,5.5 14.5,5.5z"/>
+  <!-- QQ Music emerald green main note -->
+  <path
+      android:fillColor="#FF12B76A"
+      android:pathData="M13.5,6.2v6.65c-0.48,-0.22 -1.05,-0.3 -1.65,-0.18c-1.35,0.26 -2.28,1.38 -2.04,2.52c0.24,1.14 1.52,1.86 2.86,1.6c1.18,-0.23 2.02,-1.18 2.02,-2.22V9.05l1.95,0.58c0.38,0.12 0.76,-0.17 0.76,-0.57V8.1c0,-0.28 -0.18,-0.53 -0.45,-0.61L13.5,6.2z"/>
+</vector>
