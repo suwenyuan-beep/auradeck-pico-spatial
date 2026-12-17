@@ -48,6 +48,7 @@ dependencies {
     implementation(libs.spatial.ui.platform)
     implementation(libs.spatial.ui.foundation)
     implementation(libs.spatial.ui.design)
+    implementation("com.pico.spatial.sense:sense:6.2.8")
     implementation(libs.androidx.lifecycle.viewmodel.ktx)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.androidx.lifecycle.runtime.compose)

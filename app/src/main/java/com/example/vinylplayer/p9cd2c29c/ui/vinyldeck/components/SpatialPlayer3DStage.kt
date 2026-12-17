@@ -153,13 +153,17 @@ fun SpatialPlayer3DStage(
     val context = LocalContext.current
     var sceneHandles by remember { mutableStateOf<MultiModelSceneHandles?>(null) }
     var wireframeHandles by remember { mutableStateOf<VolumeWireframeHandles?>(null) }
+    val defaultPitchDeg = when (visualModel) {
+        PlayerVisualModel.CLASSIC_VINYL,
+        PlayerVisualModel.YAMAHA_TT300_DECK -> 20f
+        else -> manualPitchDeg.coerceIn(-20f, 20f)
+    }
     var userPitchDeg by remember(visualModel) {
-        mutableFloatStateOf(PerModelRotationStore.getPitchDeg(context, visualModel, manualPitchDeg.coerceIn(-20f, 20f)))
+        mutableFloatStateOf(PerModelRotationStore.getPitchDeg(context, visualModel, defaultPitchDeg))
     }
 
-    // Shared Real-FFT Multi-Band Audio Visualizer Engine
-    val visualizerFrame by VinylPlaybackEngine.visualizerFrame.collectAsStateWithLifecycle()
-    val latestVisualizerFrame by rememberUpdatedState(visualizerFrame)
+    // Audio visualizer frames are read directly via VinylPlaybackEngine.visualizerFrame.value inside
+    // the vsync-locked withFrameNanos ECS loop below — ZERO Compose recompositions per audio tick!
     val latestOnToggleDesktopLyric by rememberUpdatedState(onToggleDesktopLyric)
     val latestOnToggleMainUi by rememberUpdatedState(onToggleMainUi)
 
@@ -218,28 +222,63 @@ fun SpatialPlayer3DStage(
         var seismicClockSec = 0f
         while (isPlaying) {
             withFrameNanos { frameNanos ->
-                SharedPlatterClock.currentAngleDeg(true)
+                val sharedAngleDeg = SharedPlatterClock.currentAngleDeg(true)
                 val dt = if (lastFrameNanos != 0L) {
                     ((frameNanos - lastFrameNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
                 } else {
                     0f
                 }
                 if (dt > 0f) {
-                    animState.platterAngleDeg = (animState.platterAngleDeg + 24f * dt) % 360f
                     animState.elapsedSec += dt.toDouble()
                     seismicClockSec += dt
                 }
+                animState.platterAngleDeg = sharedAngleDeg
                 lastFrameNanos = frameNanos
-                val angleDeg = animState.platterAngleDeg
+                val angleDeg = sharedAngleDeg
                 val tSec = animState.elapsedSec
+                val frame = VinylPlaybackEngine.visualizerFrame.value
+                val bands = frame.spectrum
+                val pulse = frame.beatPulse
+                val pulsePhase = (tSec * 2.4).toFloat()
+                val barSmoothAlpha = if (dt > 0f) (1f - kotlin.math.exp(-dt * 15f)).coerceIn(0.06f, 0.55f) else 0.25f
                 runCatching {
                     when (handles.visualModel) {
                         PlayerVisualModel.YAMAHA_TT300_DECK,
-                        PlayerVisualModel.CLASSIC_VINYL,
-                        PlayerVisualModel.FLOATING_AURA_VINYL -> {
+                        PlayerVisualModel.CLASSIC_VINYL -> {
                             // Negative Y rotation = clockwise when viewed from above (+Y)
                             handles.platterPivotEntity.components[TransformComponent::class.java]?.let { tc ->
                                 tc.eulerAngles = EulerAngles(0f, -angleDeg, 0f)
+                            }
+                        }
+                        PlayerVisualModel.FLOATING_AURA_VINYL -> {
+                            // 90fps platter spin + smooth 56-bar 360° FFT golden spectrum + aura breathing
+                            handles.platterPivotEntity.components[TransformComponent::class.java]?.let { tc ->
+                                tc.eulerAngles = EulerAngles(0f, -angleDeg, 0f)
+                            }
+                            val barCount = handles.spectrumBarEntities.size
+                            if (barCount > 0 && bands.isNotEmpty()) {
+                                for (i in 0 until barCount) {
+                                    val barEntity = handles.spectrumBarEntities[i]
+                                    val weight = handles.spectrumBarWeights.getOrElse(i) { 1.0f }
+                                    val angle = (i.toFloat() / barCount) * 6.283185f
+                                    val mapped = (i.toFloat() / barCount) * bands.size
+                                    val idx0 = mapped.toInt() % bands.size
+                                    val idx1 = (idx0 + 1) % bands.size
+                                    val frac = mapped - mapped.toInt()
+                                    val bandVal = bands[idx0] * (1f - frac) + bands[idx1] * frac
+                                    val wave = 0.5f + 0.5f * kotlin.math.sin(angle * 3f - pulsePhase * 2.4f)
+                                    val targetY = (0.35f + wave * 0.85f + bandVal * 1.95f).coerceIn(0.28f, 3.0f) * weight
+                                    barEntity.components[TransformComponent::class.java]?.let { tc ->
+                                        val prevY = tc.scaleVector.y
+                                        val smoothY = prevY + (targetY - prevY) * barSmoothAlpha
+                                        tc.scaleVector = Vector3(1f, smoothY, 1f)
+                                        tc.position = Vector3(tc.position.x, 0.012f + smoothY * 0.0045f, tc.position.z)
+                                    }
+                                }
+                            }
+                            handles.auraDiscEntity?.components?.get(TransformComponent::class.java)?.let { tc ->
+                                val s = 1.0f + pulse * 0.08f + kotlin.math.sin(pulsePhase) * 0.02f
+                                tc.scaleVector = Vector3(s, 1f, s)
                             }
                         }
                         PlayerVisualModel.ANTIQUE_GRAMOPHONE -> {
@@ -251,10 +290,16 @@ fun SpatialPlayer3DStage(
                                 tc.eulerAngles = EulerAngles(angleDeg, 0f, 0f)
                             }
                         }
-                        PlayerVisualModel.GLASS_LYRIC_PRISM,
+                        PlayerVisualModel.GLASS_LYRIC_PRISM -> {
+                            val pistonZ = 0.0358f + frame.bass * 0.0028f
+                            handles.wooferEntities.forEach { woofer ->
+                                woofer.components[TransformComponent::class.java]?.let { tc ->
+                                    tc.position = Vector3(tc.position.x, tc.position.y, pistonZ)
+                                }
+                            }
+                        }
                         PlayerVisualModel.IPOD_CLASSIC_7TH -> Unit
                         PlayerVisualModel.VERTICAL_TRIPOD_VINYL -> {
-                            val frame = latestVisualizerFrame
                             val activeAudio = frame.isAudioOutputActive
                             val bass = if (activeAudio) frame.bass else 0f
                             // Spin vertical vinyl disc & album cover clockwise around Z
@@ -283,7 +328,6 @@ fun SpatialPlayer3DStage(
                             }
                         }
                         PlayerVisualModel.SPLASH_SCULPTURE_VINYL -> {
-                            val frame = latestVisualizerFrame
                             val activeAudio = frame.isAudioOutputActive
                             val bass = if (activeAudio) frame.bass else 0f
                             // Upright sculpture vinyl disc + live album cover spin around Z
@@ -305,7 +349,7 @@ fun SpatialPlayer3DStage(
                             }
                         }
                         PlayerVisualModel.AURORA_SOUNDWAVE_RIBBON -> {
-                            // Seamless infinite sinusoidal hover + gentle yaw sway (no wrap jump)
+                            // 90fps sinusoidal hover + 108-bar smooth aurora spectrum + aura breathing
                             val floatY = 0.024f + kotlin.math.sin(tSec * 2.1).toFloat() * 0.0034f
                             val swayYaw = kotlin.math.sin(tSec * 1.35).toFloat() * 5.2f
                             handles.platterPivotEntity.components[TransformComponent::class.java]?.let { tc ->
@@ -315,10 +359,32 @@ fun SpatialPlayer3DStage(
                             animState.auraAngleDeg = (animState.auraAngleDeg + 12f * dt) % 360f
                             handles.auraDiscEntity?.components?.get(TransformComponent::class.java)?.let { tc ->
                                 tc.eulerAngles = EulerAngles(0f, -animState.auraAngleDeg, 0f)
+                                val s = 1.0f + pulse * 0.10f + kotlin.math.sin(pulsePhase) * 0.03f
+                                tc.scaleVector = Vector3(s, 1f, s)
+                            }
+                            val barCount = handles.spectrumBarEntities.size
+                            if (barCount > 0 && bands.isNotEmpty()) {
+                                for (i in 0 until barCount) {
+                                    val barEntity = handles.spectrumBarEntities[i]
+                                    val angle = handles.spectrumBarAngles.getOrElse(i) { 0f }
+                                    val mapped = (i.toFloat() / barCount) * bands.size
+                                    val idx0 = mapped.toInt() % bands.size
+                                    val idx1 = (idx0 + 1) % bands.size
+                                    val frac = mapped - mapped.toInt()
+                                    val bandVal = bands[idx0] * (1f - frac) + bands[idx1] * frac
+                                    val wave = 0.5f + 0.5f * kotlin.math.sin(angle * 3f - pulsePhase * 2.5f)
+                                    val targetY = (0.35f + wave * 1.15f + bandVal * 2.1f).coerceIn(0.3f, 3.4f)
+                                    barEntity.components[TransformComponent::class.java]?.let { tc ->
+                                        val prevY = tc.scaleVector.y
+                                        val smoothY = prevY + (targetY - prevY) * barSmoothAlpha
+                                        tc.scaleVector = Vector3(1f, smoothY, 1f)
+                                        tc.position = Vector3(tc.position.x, -0.012f + smoothY * 0.005f, tc.position.z)
+                                    }
+                                }
                             }
                         }
                         PlayerVisualModel.SOLAR_ECLIPSE_AURA -> {
-                            // Independent continuous 360° accumulators so dual rings never snap on wrap
+                            // 90fps dual orbital rings + 72-bar smooth solar corona spectrum
                             animState.orbital1Deg = (animState.orbital1Deg + 33.6f * dt) % 360f
                             animState.orbital2Deg = (animState.orbital2Deg + 26.4f * dt) % 360f
                             handles.orbitalRing1Entity?.components?.get(TransformComponent::class.java)?.let { tc ->
@@ -326,6 +392,33 @@ fun SpatialPlayer3DStage(
                             }
                             handles.orbitalRing2Entity?.components?.get(TransformComponent::class.java)?.let { tc ->
                                 tc.eulerAngles = EulerAngles(-22f, animState.orbital2Deg, -18f)
+                            }
+                            val barCount = handles.spectrumBarEntities.size
+                            val centerX = -0.042f
+                            val centerY = 0.012f
+                            if (barCount > 0 && bands.isNotEmpty()) {
+                                for (i in 0 until barCount) {
+                                    val barEntity = handles.spectrumBarEntities[i]
+                                    val angle = handles.spectrumBarAngles.getOrElse(i) { 0f }
+                                    val mapped = (i.toFloat() / barCount) * bands.size
+                                    val idx0 = mapped.toInt() % bands.size
+                                    val idx1 = (idx0 + 1) % bands.size
+                                    val frac = mapped - mapped.toInt()
+                                    val bandVal = bands[idx0] * (1f - frac) + bands[idx1] * frac
+                                    val wave = 0.5f + 0.5f * kotlin.math.sin(angle * 4f - pulsePhase * 2.2f)
+                                    val targetY = (0.45f + wave * 0.75f + bandVal * 1.85f).coerceIn(0.4f, 2.95f)
+                                    barEntity.components[TransformComponent::class.java]?.let { tc ->
+                                        val prevY = tc.scaleVector.y
+                                        val smoothY = prevY + (targetY - prevY) * barSmoothAlpha
+                                        val rCenter = 0.046f + smoothY * 0.005f
+                                        tc.scaleVector = Vector3(1f, smoothY, 1f)
+                                        tc.position = Vector3(
+                                            centerX + kotlin.math.cos(angle) * rCenter,
+                                            centerY + kotlin.math.sin(angle) * rCenter,
+                                            tc.position.z,
+                                        )
+                                    }
+                                }
                             }
                         }
                         PlayerVisualModel.HOLO_EQUALIZER_STAGE -> {
@@ -337,12 +430,75 @@ fun SpatialPlayer3DStage(
                             handles.auraDiscEntity?.components?.get(TransformComponent::class.java)?.let { tc ->
                                 tc.eulerAngles = EulerAngles(0f, -animState.auraAngleDeg, 0f)
                             }
+                            val barCount = handles.spectrumBarEntities.size
+                            if (barCount > 0 && bands.isNotEmpty()) {
+                                for (i in 0 until barCount) {
+                                    val barEntity = handles.spectrumBarEntities[i]
+                                    val fracPos = handles.spectrumBarAngles.getOrElse(i) { 0.5f }
+                                    val mapped = fracPos * bands.size
+                                    val idx0 = mapped.toInt().coerceIn(0, bands.size - 1)
+                                    val idx1 = (idx0 + 1).coerceIn(0, bands.size - 1)
+                                    val frac = mapped - idx0
+                                    val bandVal = bands[idx0] * (1f - frac) + bands[idx1] * frac
+                                    val wave = 0.5f + 0.5f * kotlin.math.sin(fracPos * 9f + pulsePhase * 2f)
+                                    val targetY = (0.55f + wave * 0.85f + bandVal * 2.4f).coerceIn(0.45f, 3.6f)
+                                    barEntity.components[TransformComponent::class.java]?.let { tc ->
+                                        val prevY = tc.scaleVector.y
+                                        val smoothY = prevY + (targetY - prevY) * barSmoothAlpha
+                                        tc.scaleVector = Vector3(1f, smoothY, 1f)
+                                        tc.position = Vector3(tc.position.x, -0.032f + smoothY * 0.009f, tc.position.z)
+                                    }
+                                }
+                            }
                         }
                         PlayerVisualModel.WAVEFORM_PARTICLE_RING -> {
-                            val frame = latestVisualizerFrame
                             val rawBands = frame.rawSpectrum.ifEmpty { frame.spectrum }
                             val pcmPeak = frame.pcmSignedPeak
                             val pcmRms = frame.pcmRms
+                            val activeAudio = frame.isAudioOutputActive
+                            val innerBaseY = -0.024f
+                            // Inner 48 frequency needles at 90fps
+                            val needleCount = handles.spectrumBarEntities.size
+                            if (needleCount > 0 && rawBands.isNotEmpty()) {
+                                for (i in 0 until needleCount) {
+                                    val needle = handles.spectrumBarEntities[i]
+                                    val mapped = (i.toFloat() / needleCount) * rawBands.size
+                                    val idx0 = mapped.toInt() % rawBands.size
+                                    val idx1 = (idx0 + 1) % rawBands.size
+                                    val frac = mapped - mapped.toInt()
+                                    val bandVal = rawBands[idx0] * (1f - frac) + rawBands[idx1] * frac
+                                    val targetY = if (activeAudio) {
+                                        if (bandVal < 0.08f || pcmRms < 0.04f) {
+                                            0.14f
+                                        } else {
+                                            val effNeedle = ((bandVal - 0.08f) / 0.92f).coerceIn(0f, 1f)
+                                            (0.16f + effNeedle * effNeedle * 2.1f + pcmRms * 0.65f).coerceIn(0.14f, 2.4f)
+                                        }
+                                    } else {
+                                        0.14f
+                                    }
+                                    needle.components[TransformComponent::class.java]?.let { tc ->
+                                        val prevY = tc.scaleVector.y
+                                        val smoothY = prevY + (targetY - prevY) * barSmoothAlpha
+                                        tc.scaleVector = Vector3(1f, smoothY, 1f)
+                                        tc.position = Vector3(tc.position.x, innerBaseY + smoothY * 0.00225f, tc.position.z)
+                                    }
+                                }
+                            }
+                            // 24 floating luminous micro-particles at 90fps
+                            handles.floatingParticleEntities.forEachIndexed { idx, pEntity ->
+                                val phase = ((pulsePhase * 0.18f + idx * 0.137f) % 1.0f + 1.0f) % 1.0f
+                                val driftY = if (activeAudio) {
+                                    innerBaseY + 0.010f + phase * (0.072f + pcmRms * 0.022f)
+                                } else {
+                                    innerBaseY + 0.014f + (idx % 5) * 0.010f
+                                }
+                                val s = if (activeAudio) (0.7f + (1f - phase) * 0.6f + pulse * 0.35f) else 0.6f
+                                pEntity.components[TransformComponent::class.java]?.let { tc ->
+                                    tc.position = Vector3(tc.position.x, driftY, tc.position.z)
+                                    tc.scaleVector = Vector3(s, s, s)
+                                }
+                            }
                             val flux = frame.spectralFlux
                             val centroid = frame.spectralCentroid
                             val zcr = frame.pcmZeroCrossingRate
@@ -668,13 +824,13 @@ fun SpatialPlayer3DStage(
                     currentLyric = currentLyricText,
                     nextLyric = nextLyricText,
                     isPlaying = isPlaying,
-                    beatPulse = visualizerFrame.beatPulse,
+                    beatPulse = VinylPlaybackEngine.visualizerFrame.value.beatPulse,
                 )
                 else -> createFloatingLyricBitmap(
                     currentLyric = currentLyricText,
                     nextLyric = nextLyricText,
                     isPlaying = isPlaying,
-                    beatPulse = visualizerFrame.beatPulse,
+                    beatPulse = VinylPlaybackEngine.visualizerFrame.value.beatPulse,
                 )
             }
             lyricMat.setBaseColorTexture(TextureResource.create(lyricBmp))
@@ -692,7 +848,7 @@ fun SpatialPlayer3DStage(
                 currentLyric = currentLyricText,
                 nextLyric = nextLyricText,
                 isPlaying = isPlaying,
-                beatPulse = visualizerFrame.beatPulse,
+                beatPulse = VinylPlaybackEngine.visualizerFrame.value.beatPulse,
             )
             glassMat.setBaseColorTexture(TextureResource.create(glassBmp))
         }
@@ -892,28 +1048,30 @@ fun SpatialPlayer3DStage(
                     handles.vinylRootEntity.components[TransformComponent::class.java]?.let { tc ->
                         tc.eulerAngles = EulerAngles(userPitchDeg, 0f, 0f)
                     }
-                    // Restore each component's last saved disc/ring rotation angle immediately on load
+                    // Sync vinyl platter rotation directly with Main Hub's SharedPlatterClock on load
                     val savedAnim = PerModelRotationStore.getAnimState(visualModel)
+                    val syncedPlatterDeg = SharedPlatterClock.currentAngleDeg(isPlaying)
+                    savedAnim.platterAngleDeg = syncedPlatterDeg
                     when (visualModel) {
                         PlayerVisualModel.YAMAHA_TT300_DECK,
                         PlayerVisualModel.CLASSIC_VINYL,
                         PlayerVisualModel.FLOATING_AURA_VINYL -> {
                             handles.platterPivotEntity.components[TransformComponent::class.java]?.let { tc ->
-                                tc.eulerAngles = EulerAngles(0f, -savedAnim.platterAngleDeg, 0f)
+                                tc.eulerAngles = EulerAngles(0f, -syncedPlatterDeg, 0f)
                             }
                         }
                         PlayerVisualModel.ANTIQUE_GRAMOPHONE -> {
                             handles.platterPivotEntity.components[TransformComponent::class.java]?.let { tc ->
-                                tc.eulerAngles = EulerAngles(0f, -savedAnim.platterAngleDeg, 0f)
+                                tc.eulerAngles = EulerAngles(0f, -syncedPlatterDeg, 0f)
                             }
                             handles.tonearmPivotEntity?.components?.get(TransformComponent::class.java)?.let { tc ->
-                                tc.eulerAngles = EulerAngles(savedAnim.platterAngleDeg, 0f, 0f)
+                                tc.eulerAngles = EulerAngles(syncedPlatterDeg, 0f, 0f)
                             }
                         }
                         PlayerVisualModel.VERTICAL_TRIPOD_VINYL,
                         PlayerVisualModel.SPLASH_SCULPTURE_VINYL -> {
                             handles.platterPivotEntity.components[TransformComponent::class.java]?.let { tc ->
-                                tc.eulerAngles = EulerAngles(0f, 0f, -savedAnim.platterAngleDeg)
+                                tc.eulerAngles = EulerAngles(0f, 0f, -syncedPlatterDeg)
                             }
                         }
                         PlayerVisualModel.AURORA_SOUNDWAVE_RIBBON,
@@ -981,15 +1139,11 @@ fun SpatialPlayer3DStage(
                         }
                     }
 
-                    val pulse = visualizerFrame.beatPulse
-                    val bands = visualizerFrame.spectrum
-                    val pulsePhase = (PerModelRotationStore.getAnimState(handles.visualModel).elapsedSec * 2.4).toFloat()
-
+                    // Static / paused state updates only — all active 90fps spectrum & aura animations run in withFrameNanos!
                     when (handles.visualModel) {
                         PlayerVisualModel.YAMAHA_TT300_DECK -> Unit
 
                         PlayerVisualModel.CLASSIC_VINYL -> {
-                            // Platter & tonearm sweep are driven smoothly in 60fps withFrameNanos loops
                             handles.tonearmMaterial?.setBaseColor(
                                 Color4.fromSRGBHex(if (isPlaying || isTonearmCueing) "#E6C068" else "#B8B0A0"),
                             )
@@ -999,44 +1153,26 @@ fun SpatialPlayer3DStage(
                             handles.tonearmMaterial?.setBaseColor(
                                 Color4.fromSRGBHex(if (isPlaying || isTonearmCueing) "#E8C984" else "#C2B69E"),
                             )
-
-                            // Dense 360° gradient FFT spectrum with fluid harmonic wave & per-bar temporal smoothing
-                            val barCount = handles.spectrumBarEntities.size
-                            if (barCount > 0 && bands.isNotEmpty()) {
-                                for (i in 0 until barCount) {
-                                    val barEntity = handles.spectrumBarEntities[i]
+                            if (!isPlaying) {
+                                handles.spectrumBarEntities.forEachIndexed { i, barEntity ->
                                     val weight = handles.spectrumBarWeights.getOrElse(i) { 1.0f }
-                                    val angle = (i.toFloat() / barCount) * 6.283185f
-                                    val mapped = (i.toFloat() / barCount) * bands.size
-                                    val idx0 = mapped.toInt() % bands.size
-                                    val idx1 = (idx0 + 1) % bands.size
-                                    val frac = mapped - mapped.toInt()
-                                    val bandVal = bands[idx0] * (1f - frac) + bands[idx1] * frac
-                                    val wave = 0.5f + 0.5f * kotlin.math.sin(angle * 3f - pulsePhase * 2.4f)
-                                    val rawScaleY = if (isPlaying) (0.35f + wave * 0.85f + bandVal * 1.95f).coerceIn(0.28f, 3.0f) else 0.25f
-                                    val targetY = rawScaleY * weight
+                                    val restY = 0.25f * weight
                                     barEntity.components[TransformComponent::class.java]?.let { tc ->
-                                        val prevY = tc.scaleVector.y
-                                        val smoothY = if (isPlaying) prevY * 0.52f + targetY * 0.48f else prevY * 0.70f + targetY * 0.30f
-                                        tc.scaleVector = Vector3(1f, smoothY, 1f)
-                                        tc.position = Vector3(tc.position.x, 0.012f + smoothY * 0.0045f, tc.position.z)
+                                        tc.scaleVector = Vector3(1f, restY, 1f)
+                                        tc.position = Vector3(tc.position.x, 0.012f + restY * 0.0045f, tc.position.z)
                                     }
                                 }
-                            }
-
-                            // Subtle breathing pulse on the single circular blurred aura disc
-                            handles.auraDiscEntity?.components?.get(TransformComponent::class.java)?.let { tc ->
-                                val s = 1.0f + pulse * 0.08f + kotlin.math.sin(pulsePhase) * 0.02f
-                                tc.scaleVector = Vector3(s, 1f, s)
+                                handles.auraDiscEntity?.components?.get(TransformComponent::class.java)
+                                    ?.scaleVector = Vector3.ONE
                             }
                         }
 
                         PlayerVisualModel.GLASS_LYRIC_PRISM -> {
-                            // Symmetric twin woofers piston excursion driven by bass energy
-                            val pistonZ = 0.0358f + (if (isPlaying) visualizerFrame.bass * 0.0028f else 0f)
-                            handles.wooferEntities.forEach { woofer ->
-                                woofer.components[TransformComponent::class.java]?.let { tc ->
-                                    tc.position = Vector3(tc.position.x, tc.position.y, pistonZ)
+                            if (!isPlaying) {
+                                handles.wooferEntities.forEach { woofer ->
+                                    woofer.components[TransformComponent::class.java]?.let { tc ->
+                                        tc.position = Vector3(tc.position.x, tc.position.y, 0.0358f)
+                                    }
                                 }
                             }
                         }
@@ -1064,50 +1200,27 @@ fun SpatialPlayer3DStage(
                         }
 
                         PlayerVisualModel.AURORA_SOUNDWAVE_RIBBON -> {
-                            val barCount = handles.spectrumBarEntities.size
-                            if (barCount > 0 && bands.isNotEmpty()) {
-                                for (i in 0 until barCount) {
-                                    val barEntity = handles.spectrumBarEntities[i]
-                                    val angle = handles.spectrumBarAngles.getOrElse(i) { 0f }
-                                    val mapped = (i.toFloat() / barCount) * bands.size
-                                    val idx0 = mapped.toInt() % bands.size
-                                    val idx1 = (idx0 + 1) % bands.size
-                                    val frac = mapped - mapped.toInt()
-                                    val bandVal = bands[idx0] * (1f - frac) + bands[idx1] * frac
-                                    val wave = 0.5f + 0.5f * kotlin.math.sin(angle * 3f - pulsePhase * 2.5f)
-                                    val scaleY = if (isPlaying) (0.35f + wave * 1.15f + bandVal * 2.1f).coerceIn(0.3f, 3.4f) else 0.35f
+                            if (!isPlaying) {
+                                handles.spectrumBarEntities.forEach { barEntity ->
                                     barEntity.components[TransformComponent::class.java]?.let { tc ->
-                                        tc.scaleVector = Vector3(1f, scaleY, 1f)
-                                        tc.position = Vector3(tc.position.x, -0.012f + scaleY * 0.005f, tc.position.z)
+                                        tc.scaleVector = Vector3(1f, 0.35f, 1f)
+                                        tc.position = Vector3(tc.position.x, -0.012f + 0.35f * 0.005f, tc.position.z)
                                     }
                                 }
-                            }
-                            handles.auraDiscEntity?.components?.get(TransformComponent::class.java)?.let { tc ->
-                                val s = 1.0f + pulse * 0.10f + kotlin.math.sin(pulsePhase) * 0.03f
-                                tc.scaleVector = Vector3(s, 1f, s)
+                                handles.auraDiscEntity?.components?.get(TransformComponent::class.java)
+                                    ?.scaleVector = Vector3.ONE
                             }
                         }
 
                         PlayerVisualModel.SOLAR_ECLIPSE_AURA -> {
-                            val barCount = handles.spectrumBarEntities.size
-                            val centerX = -0.042f
-                            val centerY = 0.012f
-                            if (barCount > 0 && bands.isNotEmpty()) {
-                                for (i in 0 until barCount) {
-                                    val barEntity = handles.spectrumBarEntities[i]
+                            if (!isPlaying) {
+                                val centerX = -0.042f
+                                val centerY = 0.012f
+                                handles.spectrumBarEntities.forEachIndexed { i, barEntity ->
                                     val angle = handles.spectrumBarAngles.getOrElse(i) { 0f }
-                                    val mapped = (i.toFloat() / barCount) * bands.size
-                                    val idx0 = mapped.toInt() % bands.size
-                                    val idx1 = (idx0 + 1) % bands.size
-                                    val frac = mapped - mapped.toInt()
-                                    val bandVal = bands[idx0] * (1f - frac) + bands[idx1] * frac
-                                    val wave = 0.5f + 0.5f * kotlin.math.sin(angle * 4f - pulsePhase * 2.2f)
-                                    val targetY = if (isPlaying) (0.45f + wave * 0.75f + bandVal * 1.85f).coerceIn(0.4f, 2.95f) else 0.45f
+                                    val rCenter = 0.046f + 0.45f * 0.005f
                                     barEntity.components[TransformComponent::class.java]?.let { tc ->
-                                        val prevY = tc.scaleVector.y
-                                        val smoothY = if (isPlaying) prevY * 0.52f + targetY * 0.48f else prevY * 0.70f + targetY * 0.30f
-                                        val rCenter = 0.046f + smoothY * 0.005f
-                                        tc.scaleVector = Vector3(1f, smoothY, 1f)
+                                        tc.scaleVector = Vector3(1f, 0.45f, 1f)
                                         tc.position = Vector3(
                                             centerX + kotlin.math.cos(angle) * rCenter,
                                             centerY + kotlin.math.sin(angle) * rCenter,
@@ -1119,72 +1232,24 @@ fun SpatialPlayer3DStage(
                         }
 
                         PlayerVisualModel.HOLO_EQUALIZER_STAGE -> {
-                            val barCount = handles.spectrumBarEntities.size
-                            if (barCount > 0 && bands.isNotEmpty()) {
-                                for (i in 0 until barCount) {
-                                    val barEntity = handles.spectrumBarEntities[i]
-                                    val fracPos = handles.spectrumBarAngles.getOrElse(i) { 0.5f }
-                                    val mapped = fracPos * bands.size
-                                    val idx0 = mapped.toInt().coerceIn(0, bands.size - 1)
-                                    val idx1 = (idx0 + 1).coerceIn(0, bands.size - 1)
-                                    val frac = mapped - idx0
-                                    val bandVal = bands[idx0] * (1f - frac) + bands[idx1] * frac
-                                    val wave = 0.5f + 0.5f * kotlin.math.sin(fracPos * 9f + pulsePhase * 2f)
-                                    val scaleY = if (isPlaying) (0.55f + wave * 0.85f + bandVal * 2.4f).coerceIn(0.45f, 3.6f) else 0.55f
+                            if (!isPlaying) {
+                                handles.spectrumBarEntities.forEach { barEntity ->
                                     barEntity.components[TransformComponent::class.java]?.let { tc ->
-                                        tc.scaleVector = Vector3(1f, scaleY, 1f)
-                                        tc.position = Vector3(tc.position.x, -0.032f + scaleY * 0.009f, tc.position.z)
+                                        tc.scaleVector = Vector3(1f, 0.55f, 1f)
+                                        tc.position = Vector3(tc.position.x, -0.032f + 0.55f * 0.009f, tc.position.z)
                                     }
                                 }
                             }
                         }
 
                         PlayerVisualModel.WAVEFORM_PARTICLE_RING -> {
-                            val innerBaseY = -0.024f
-                            val rawNeedlesBands = visualizerFrame.rawSpectrum.ifEmpty { bands }
-                            val pcmRmsNow = visualizerFrame.pcmRms
-                            val activePlayback = isPlaying && visualizerFrame.isAudioOutputActive
-
-                            // 1. Ring 1 (lowest tier, continuous): 48 short vertical white needle ticks driven by real audio
-                            val needleCount = handles.spectrumBarEntities.size
-                            if (needleCount > 0 && rawNeedlesBands.isNotEmpty()) {
-                                for (i in 0 until needleCount) {
-                                    val needle = handles.spectrumBarEntities[i]
-                                    val mapped = (i.toFloat() / needleCount) * rawNeedlesBands.size
-                                    val idx0 = mapped.toInt() % rawNeedlesBands.size
-                                    val idx1 = (idx0 + 1) % rawNeedlesBands.size
-                                    val frac = mapped - mapped.toInt()
-                                    val bandVal = rawNeedlesBands[idx0] * (1f - frac) + rawNeedlesBands[idx1] * frac
-                                    val scaleY = if (activePlayback) {
-                                        if (bandVal < 0.08f || pcmRmsNow < 0.04f) {
-                                            0.14f
-                                        } else {
-                                            val effNeedle = ((bandVal - 0.08f) / 0.92f).coerceIn(0f, 1f)
-                                            (0.16f + effNeedle * effNeedle * 2.1f + pcmRmsNow * 0.65f)
-                                                .coerceIn(0.14f, 2.4f)
-                                        }
-                                    } else {
-                                        0.14f
-                                    }
+                            if (!isPlaying) {
+                                val innerBaseY = -0.024f
+                                handles.spectrumBarEntities.forEach { needle ->
                                     needle.components[TransformComponent::class.java]?.let { tc ->
-                                        tc.scaleVector = Vector3(1f, scaleY, 1f)
-                                        tc.position = Vector3(tc.position.x, innerBaseY + scaleY * 0.00225f, tc.position.z)
+                                        tc.scaleVector = Vector3(1f, 0.14f, 1f)
+                                        tc.position = Vector3(tc.position.x, innerBaseY + 0.14f * 0.00225f, tc.position.z)
                                     }
-                                }
-                            }
-
-                            // 2. 24 floating luminous micro-particles drifting upward above peaks
-                            handles.floatingParticleEntities.forEachIndexed { idx, pEntity ->
-                                val phase = ((pulsePhase * 0.18f + idx * 0.137f) % 1.0f + 1.0f) % 1.0f
-                                val driftY = if (activePlayback) {
-                                    innerBaseY + 0.010f + phase * (0.072f + pcmRmsNow * 0.022f)
-                                } else {
-                                    innerBaseY + 0.014f + (idx % 5) * 0.010f
-                                }
-                                val s = if (activePlayback) (0.7f + (1f - phase) * 0.6f + pulse * 0.35f) else 0.6f
-                                pEntity.components[TransformComponent::class.java]?.let { tc ->
-                                    tc.position = Vector3(tc.position.x, driftY, tc.position.z)
-                                    tc.scaleVector = Vector3(s, s, s)
                                 }
                             }
                         }

@@ -567,14 +567,6 @@ object VinylPlaybackEngine {
                 localParsedLyrics = lyricFetcher.parseLrc(text)
             }
         }
-        if (localParsedLyrics.isEmpty()) {
-            appScope.launch(Dispatchers.IO) {
-                val onlineLines = lyricFetcher.fetchOnlineLyrics(song.title, song.artist)
-                if (onlineLines.isNotEmpty() && _state.value.currentLocalSong?.filePath == song.filePath) {
-                    localParsedLyrics = onlineLines
-                }
-            }
-        }
 
         val durSec = (song.durationMs / 1000).toInt()
         val durText = if (durSec > 0) String.format("%02d:%02d", durSec / 60, durSec % 60) else "--:--"
@@ -587,6 +579,12 @@ object VinylPlaybackEngine {
             retriever.release()
             pic
         }.getOrNull()
+
+        val initialLyrics = if (localParsedLyrics.isNotEmpty()) {
+            lyricFetcher.resolveVisibleLines(localParsedLyrics, 0L)
+        } else {
+            emptyList()
+        }
 
         _state.update {
             val nextQueue = when {
@@ -610,8 +608,28 @@ object VinylPlaybackEngine {
                 sourceSessionStatus = "正在播放本地文件: ${song.filePath.substringAfterLast('/')}",
                 coverHue = "#FF9500",
                 customCoverBytes = coverBytes,
-                lyrics = emptyList(),
+                carAvrcpLine = "",
+                lyrics = initialLyrics,
             )
+        }
+
+        // Launch online/cached lyric lookup AFTER currentLocalSong is committed to avoid race condition
+        if (localParsedLyrics.isEmpty()) {
+            appScope.launch(Dispatchers.IO) {
+                val onlineLines = lyricFetcher.fetchOnlineLyrics(song.title, song.artist)
+                if (onlineLines.isNotEmpty() && _state.value.currentLocalSong?.filePath == song.filePath) {
+                    localParsedLyrics = onlineLines
+                    val posMs = localPlayer?.currentPositionMs ?: 0L
+                    val resolved = lyricFetcher.resolveVisibleLines(onlineLines, posMs)
+                    _state.update { cur ->
+                        if (cur.currentLocalSong?.filePath == song.filePath) {
+                            cur.copy(lyrics = resolved)
+                        } else {
+                            cur
+                        }
+                    }
+                }
+            }
         }
     }
 

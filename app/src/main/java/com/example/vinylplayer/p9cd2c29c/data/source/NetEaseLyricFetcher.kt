@@ -2,10 +2,13 @@ package com.example.vinylplayer.p9cd2c29c.data.source
 
 import com.example.vinylplayer.p9cd2c29c.domain.model.LyricLine
 import com.example.vinylplayer.p9cd2c29c.domain.model.LyricLineState
+import com.example.vinylplayer.p9cd2c29c.platform.SpatialApplication
 import org.json.JSONObject
+import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.security.MessageDigest
 import java.util.regex.Pattern
 
 data class ParsedLrcLine(
@@ -16,52 +19,105 @@ data class ParsedLrcLine(
 
 /**
  * NetEase Web Lyric Fetcher & Local LRC parser.
- * - Fetches precise timestamped LRC lyrics directly from NetEase Cloud Music's open Web API.
- * - Parses and maps LRC lines against playback position in milliseconds.
+ * - Caches fetched LRC lyrics on disk so previously matched songs load instantly even if Wi-Fi is slow/offline.
+ * - Retries up to 3 times on transient network timeouts and checks top 5 search candidates for valid LRC.
  */
 class NetEaseLyricFetcher {
 
+    private fun cacheFileFor(title: String, artist: String): File? {
+        val ctx = SpatialApplication.instance ?: return null
+        val dir = File(ctx.cacheDir, "lyrics_cache")
+        if (!dir.exists()) dir.mkdirs()
+        val key = "${title.trim().lowercase()}|${artist.trim().lowercase()}"
+        val digest = MessageDigest.getInstance("MD5").digest(key.toByteArray(Charsets.UTF_8))
+        val hex = digest.joinToString("") { "%02x".format(it) }
+        return File(dir, "$hex.lrc")
+    }
+
+    private fun cleanArtist(artist: String): String {
+        val a = artist.trim()
+        if (a.isBlank() ||
+            a.startsWith("未知") ||
+            a.equals("<unknown>", ignoreCase = true) ||
+            a.equals("unknown", ignoreCase = true) ||
+            a.equals("unknown artist", ignoreCase = true)
+        ) {
+            return ""
+        }
+        return a
+    }
+
     fun fetchOnlineLyrics(title: String, artist: String): List<ParsedLrcLine> {
         if (title.isBlank()) return emptyList()
-        return runCatching {
-            val query = if (artist.isNotBlank() && !artist.startsWith("未知")) {
-                "$title $artist".trim()
-            } else {
-                title.trim()
-            }
-            val encoded = URLEncoder.encode(query, "UTF-8")
-            val searchUrl = "https://music.163.com/api/search/get/web?s=$encoded&type=1&limit=1"
-            val conn = (URL(searchUrl).openConnection() as HttpURLConnection).apply {
-                connectTimeout = 4000
-                readTimeout = 4000
-                setRequestProperty("User-Agent", "Mozilla/5.0")
-            }
-            val searchJsonStr = conn.inputStream.bufferedReader().use { it.readText() }
-            val searchObj = JSONObject(searchJsonStr)
-            val songs = searchObj.optJSONObject("result")?.optJSONArray("songs")
-            if (songs == null || songs.length() == 0) return emptyList()
+        val cleanedArtist = cleanArtist(artist)
 
-            val songId = songs.getJSONObject(0).optLong("id")
-            if (songId <= 0) return emptyList()
-
-            val lrcUrl = "https://music.163.com/api/song/lyric?os=pc&id=$songId&lv=-1&kv=-1&tv=-1"
-            val lrcConn = (URL(lrcUrl).openConnection() as HttpURLConnection).apply {
-                connectTimeout = 4000
-                readTimeout = 4000
-                setRequestProperty("User-Agent", "Mozilla/5.0")
+        // 1. Instant disk cache hit (zero latency, immune to Wi-Fi timeouts)
+        val cacheFile = runCatching { cacheFileFor(title, cleanedArtist) }.getOrNull()
+        if (cacheFile != null && cacheFile.exists() && cacheFile.length() > 12L) {
+            val cached = runCatching { parseLrc(cacheFile.readText(Charsets.UTF_8)) }.getOrDefault(emptyList())
+            if (cached.isNotEmpty()) {
+                android.util.Log.d("NetEaseLyricFetcher", "Loaded ${cached.size} cached LRC lines for '$title - $cleanedArtist'")
+                return cached
             }
-            val lrcJsonStr = lrcConn.inputStream.bufferedReader().use { it.readText() }
-            val lrcObj = JSONObject(lrcJsonStr)
-            val lrcText = lrcObj.optJSONObject("lrc")?.optString("lyric").orEmpty()
-            if (lrcText.isBlank()) return emptyList()
-
-            val parsed = parseLrc(lrcText)
-            android.util.Log.d("NetEaseLyricFetcher", "Successfully fetched ${parsed.size} online LRC lines for '$title - $artist'")
-            parsed
-        }.getOrElse { e ->
-            android.util.Log.w("NetEaseLyricFetcher", "Failed to fetch online lyrics: ${e.message}")
-            emptyList()
         }
+
+        val query = if (cleanedArtist.isNotBlank()) "$title $cleanedArtist".trim() else title.trim()
+
+        // 2. Fetch online with up to 3 attempts (handles transient Wi-Fi/DNS timeouts)
+        for (attempt in 1..3) {
+            val fetchedText = runCatching {
+                val encoded = URLEncoder.encode(query, "UTF-8")
+                val searchUrl = "https://music.163.com/api/search/get/web?s=$encoded&type=1&limit=5"
+                val conn = (URL(searchUrl).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 8000
+                    readTimeout = 8000
+                    setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
+                    setRequestProperty("Referer", "https://music.163.com/")
+                }
+                val searchJsonStr = conn.inputStream.bufferedReader().use { it.readText() }
+                val searchObj = JSONObject(searchJsonStr)
+                val songs = searchObj.optJSONObject("result")?.optJSONArray("songs")
+                if (songs == null || songs.length() == 0) return@runCatching ""
+
+                for (i in 0 until minOf(songs.length(), 5)) {
+                    val songId = songs.getJSONObject(i).optLong("id")
+                    if (songId <= 0) continue
+                    val lrcUrl = "https://music.163.com/api/song/lyric?os=pc&id=$songId&lv=-1&kv=-1&tv=-1"
+                    val lrcConn = (URL(lrcUrl).openConnection() as HttpURLConnection).apply {
+                        connectTimeout = 8000
+                        readTimeout = 8000
+                        setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
+                        setRequestProperty("Referer", "https://music.163.com/")
+                    }
+                    val lrcJsonStr = lrcConn.inputStream.bufferedReader().use { it.readText() }
+                    val lrcObj = JSONObject(lrcJsonStr)
+                    val lrcText = lrcObj.optJSONObject("lrc")?.optString("lyric").orEmpty()
+                    if (lrcText.isNotBlank() && parseLrc(lrcText).isNotEmpty()) {
+                        return@runCatching lrcText
+                    }
+                }
+                ""
+            }.getOrElse { e ->
+                android.util.Log.w("NetEaseLyricFetcher", "Attempt $attempt failed for '$query': ${e.message}")
+                if (attempt < 3) {
+                    runCatching { Thread.sleep(650L * attempt) }
+                }
+                null
+            }
+
+            if (!fetchedText.isNullOrBlank()) {
+                val parsed = parseLrc(fetchedText)
+                if (parsed.isNotEmpty()) {
+                    runCatching { cacheFile?.writeText(fetchedText, Charsets.UTF_8) }
+                    android.util.Log.d("NetEaseLyricFetcher", "Fetched ${parsed.size} online LRC lines (attempt $attempt) for '$query'")
+                    return parsed
+                }
+            } else if (fetchedText != null) {
+                // Server responded cleanly with no matching lyrics — no need to keep retrying
+                break
+            }
+        }
+        return emptyList()
     }
 
     fun parseLrc(lrcText: String): List<ParsedLrcLine> {

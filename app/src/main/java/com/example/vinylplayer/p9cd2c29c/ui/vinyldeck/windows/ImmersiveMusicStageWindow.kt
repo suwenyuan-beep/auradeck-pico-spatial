@@ -1,9 +1,12 @@
 ﻿package com.example.vinylplayer.p9cd2c29c.ui.vinyldeck.windows
 
+import android.app.Activity
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
+import androidx.core.app.ActivityCompat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -66,6 +69,12 @@ import com.pico.spatial.core.ecs.InteractableComponent
 import com.pico.spatial.core.ecs.anchor.AnchorTarget
 import com.pico.spatial.core.ecs.resource.PhysicsMaterialResource
 import com.pico.spatial.core.ecs.resource.ShapeResource
+import com.pico.spatial.sense.base.AnchorUpdate
+import com.pico.spatial.sense.base.SemanticLabelType
+import com.pico.spatial.sense.base.TrackingState
+import com.pico.spatial.sense.plane.PlaneAnchor
+import com.pico.spatial.sense.plane.PlaneOrientation
+import com.pico.spatial.sense.plane.PlaneTrackingManager
 import com.pico.spatial.ui.foundation.hover.spatialHoverEffect
 import com.pico.spatial.core.math.EulerAngles
 import com.pico.spatial.core.math.Quat
@@ -193,6 +202,49 @@ fun ImmersiveMusicStageWindow(
     var baseForwardZ by remember { mutableFloatStateOf(-1f) }
     var userYawOffsetDeg by remember { mutableFloatStateOf(0f) }
 
+    // Live floor height detected by PICO Spatial Sense PlaneTrackingManager (same strategy as eTango 词咒对决)
+    var detectedFloorY by remember { mutableFloatStateOf(0f) }
+    var alignedAnchorX by remember { mutableFloatStateOf(0f) }
+    var alignedAnchorZ by remember { mutableFloatStateOf(0f) }
+    var alignedBaseYawDeg by remember { mutableFloatStateOf(0f) }
+    var latestHeadY by remember { mutableFloatStateOf(1.28f) }
+    var startedPlaneTracking by remember { mutableStateOf(false) }
+
+    val spatialDataPermission = "com.picovr.permission.SPATIAL_DATA"
+    var hasSpatialDataPermission by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, spatialDataPermission) == PackageManager.PERMISSION_GRANTED,
+        )
+    }
+
+    LaunchedEffect(Unit) {
+        if (!hasSpatialDataPermission) {
+            val activity = context as? Activity
+            if (activity != null) {
+                runCatching {
+                    ActivityCompat.requestPermissions(activity, arrayOf(spatialDataPermission), 1002)
+                }
+            }
+            // Poll briefly in case user grants permission on the system dialog while Stage is open
+            for (i in 0 until 20) {
+                delay(500L)
+                if (ContextCompat.checkSelfPermission(context, spatialDataPermission) == PackageManager.PERMISSION_GRANTED) {
+                    hasSpatialDataPermission = true
+                    break
+                }
+            }
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            if (startedPlaneTracking) {
+                startedPlaneTracking = false
+                runCatching { PlaneTrackingManager.stop() }
+            }
+        }
+    }
+
     LaunchedEffect(debugUi.yawOverrideDeg, sceneYawPivot) {
         val yaw = debugUi.yawOverrideDeg ?: return@LaunchedEffect
         val pivot = sceneYawPivot ?: return@LaunchedEffect
@@ -264,12 +316,17 @@ fun ImmersiveMusicStageWindow(
                 val testFwd = EulerAngles(0f, rawYaw, 0f).toQuat().rotateVector(Vector3(0f, 0f, -1f))
                 val baseYawDeg = if (testFwd.x * gx + testFwd.z * gz >= 0f) rawYaw else -rawYaw
 
-                // Always lock Y = 0f strictly to PICO's calibrated real physical floor!
-                // Never subtract an artificial offset when headPos is (0,0,0), which would push the room underground.
-                val floorY = 0f
+                // Use real floor plane Y detected by PlaneTrackingManager (falls back to 0f before plane locks)
+                val floorY = detectedFloorY
                 val validHead = hypot(headPos.x, headPos.z) > 0.005f || headPos.y > 0.20f
                 val anchorX = if (validHead) headPos.x.coerceIn(-12f, 12f) else 0f
                 val anchorZ = if (validHead) headPos.z.coerceIn(-12f, 12f) else 0f
+                alignedAnchorX = anchorX
+                alignedAnchorZ = anchorZ
+                alignedBaseYawDeg = baseYawDeg
+                if (headPos.y.isFinite() && headPos.y in 0.20f..2.60f) {
+                    latestHeadY = headPos.y
+                }
                 android.util.Log.i("ImmersiveStage", "Aligned headPos=$headPos validHead=$validHead -> floorY=$floorY")
 
                 anchorRoot.components.set(
@@ -283,7 +340,7 @@ fun ImmersiveMusicStageWindow(
                 baseForwardX = gx
                 baseForwardZ = gz
 
-                val eyeRelY = if (headPos.y in 0.45f..2.25f) headPos.y.coerceIn(0.95f, 1.85f) else 1.28f
+                val eyeRelY = if (latestHeadY in 0.45f..2.25f) (latestHeadY - floorY).coerceIn(0.85f, 1.85f) else 1.28f
                 dockPanelEntity?.components?.set(
                     stageTransformOf(
                         pos = Vector3(0f, (eyeRelY - 0.40f).coerceAtLeast(0.58f), -1.22f),
@@ -298,6 +355,157 @@ fun ImmersiveMusicStageWindow(
         if (!aligned) {
             userYawOffsetDeg = debugUi.yawOverrideDeg ?: 0f
             yawPivot.components.set(stageTransformOf(rot = EulerAngles(0f, userYawOffsetDeg, 0f)))
+        }
+    }
+
+    // Real-time PICO Spatial Sense floor plane probe (identical strategy + worldToRootLocal conversion as eTango 词咒对决)
+    LaunchedEffect(userAnchorRoot, headAnchorEntity, stageOriginEntity, hasSpatialDataPermission) {
+        val anchorRoot = userAnchorRoot ?: return@LaunchedEffect
+        val origin = stageOriginEntity ?: return@LaunchedEffect
+
+        fun worldToStageLocal(worldPos: Vector3): Vector3 {
+            val converted = runCatching { origin.convertPositionFrom(worldPos, null) }.getOrNull()
+            return if (converted != null &&
+                converted.x.isFinite() && converted.y.isFinite() && converted.z.isFinite()
+            ) {
+                converted
+            } else {
+                worldPos
+            }
+        }
+
+        // Immediate baseline: convert OpenXR world floor (Y=0) into Stage local space before PlaneTracking locks
+        val worldFloorInStage = worldToStageLocal(Vector3(0f, 0f, 0f))
+        android.util.Log.i(
+            "ImmersiveStageFloor",
+            "Start probe: hasPerm=$hasSpatialDataPermission worldFloorInStage=$worldFloorInStage curFloorY=$detectedFloorY",
+        )
+        if (worldFloorInStage.y.isFinite() && kotlin.math.abs(worldFloorInStage.y - detectedFloorY) > 0.015f) {
+            detectedFloorY = worldFloorInStage.y
+            anchorRoot.components.set(
+                stageTransformOf(
+                    pos = Vector3(alignedAnchorX, detectedFloorY, alignedAnchorZ),
+                    rot = EulerAngles(0f, alignedBaseYawDeg, 0f),
+                ),
+            )
+        }
+
+        if (!hasSpatialDataPermission) {
+            android.util.Log.w("ImmersiveStageFloor", "SPATIAL_DATA permission NOT granted; using worldFloorInStage=$detectedFloorY")
+            return@LaunchedEffect
+        }
+        val knownPlanes = java.util.concurrent.ConcurrentHashMap<java.util.UUID, PlaneAnchor>()
+
+        suspend fun evaluateAndApplyFloor() {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main.immediate) {
+                val liveHeadY = runCatching {
+                    val cam = headAnchorEntity
+                    if (cam != null) {
+                        val hp = cam.convertPositionTo(Vector3(0f, 0f, 0f), origin)
+                        if (hp.y.isFinite() && kotlin.math.abs(hp.y) > 0.05f) hp.y else null
+                    } else null
+                }.getOrNull()
+                if (liveHeadY != null) latestHeadY = liveHeadY
+                // If camera anchor hasn't reported yet, estimate headY as ~1.25m above worldFloorInStage
+                val headY = if (liveHeadY != null) liveHeadY else (worldFloorInStage.y + 1.25f)
+
+                var semanticFloor: Float? = null
+                var upwardFloor: Float? = null
+                for (anchor in knownPlanes.values) {
+                    val localPos = worldToStageLocal(anchor.transform.position)
+                    val py = localPos.y
+                    if (!py.isFinite()) continue
+                    if (anchor.semantics == SemanticLabelType.FLOOR) {
+                        if (py in (headY - 2.35f)..(headY - 0.45f)) {
+                            semanticFloor = if (semanticFloor == null) py else minOf(semanticFloor, py)
+                        }
+                    } else if (anchor.planeOrientation == PlaneOrientation.HORIZONTAL_UPWARD) {
+                        if (py in (headY - 2.20f)..(headY - 0.70f)) {
+                            upwardFloor = if (upwardFloor == null) py else minOf(upwardFloor, py)
+                        }
+                    }
+                }
+                val detected = semanticFloor ?: upwardFloor
+                android.util.Log.i(
+                    "ImmersiveStageFloor",
+                    "evaluateFloor: planes=${knownPlanes.size} headY=$headY semanticFloor=$semanticFloor upwardFloor=$upwardFloor detected=$detected curFloorY=$detectedFloorY",
+                )
+                if (detected != null && kotlin.math.abs(detected - detectedFloorY) > 0.015f) {
+                    detectedFloorY = detected
+                    anchorRoot.components.set(
+                        stageTransformOf(
+                            pos = Vector3(alignedAnchorX, detectedFloorY, alignedAnchorZ),
+                            rot = EulerAngles(0f, alignedBaseYawDeg, 0f),
+                        ),
+                    )
+                    val eyeRelY = (headY - detectedFloorY).coerceIn(0.85f, 1.85f)
+                    dockPanelEntity?.components?.set(
+                        stageTransformOf(
+                            pos = Vector3(0f, (eyeRelY - 0.40f).coerceAtLeast(0.58f), -1.22f),
+                            rot = EulerAngles(-14f, 0f, 0f),
+                        ),
+                    )
+                }
+            }
+        }
+
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            try {
+                val collectorJob = launch {
+                    try {
+                        PlaneTrackingManager.anchorUpdates().collect { update ->
+                            val anchor = update.anchor
+                            val relevant = anchor.semantics == SemanticLabelType.FLOOR ||
+                                anchor.planeOrientation == PlaneOrientation.HORIZONTAL_UPWARD
+                            when (update.event) {
+                                AnchorUpdate.Event.ADDED,
+                                AnchorUpdate.Event.UPDATED,
+                                AnchorUpdate.Event.LOADED -> {
+                                    if (relevant) {
+                                        knownPlanes[anchor.anchorUUID] = anchor
+                                        evaluateAndApplyFloor()
+                                    }
+                                }
+                                AnchorUpdate.Event.REMOVED -> {
+                                    if (knownPlanes.remove(anchor.anchorUUID) != null) {
+                                        evaluateAndApplyFloor()
+                                    }
+                                }
+                                AnchorUpdate.Event.UNKNOWN -> Unit
+                            }
+                        }
+                    } catch (ce: kotlinx.coroutines.CancellationException) {
+                        throw ce
+                    } catch (t: Throwable) {
+                        android.util.Log.w("ImmersiveStageFloor", "plane collector error", t)
+                    }
+                }
+
+                android.util.Log.i("ImmersiveStageFloor", "PlaneTrackingManager state before start = ${PlaneTrackingManager.state}")
+                if (PlaneTrackingManager.state != TrackingState.RUNNING) {
+                    PlaneTrackingManager.start()
+                    startedPlaneTracking = true
+                    delay(220L)
+                }
+                android.util.Log.i("ImmersiveStageFloor", "PlaneTrackingManager state after start = ${PlaneTrackingManager.state}")
+                if (PlaneTrackingManager.state == TrackingState.RUNNING) {
+                    val initial = PlaneTrackingManager.loadAllAnchors()
+                    android.util.Log.i("ImmersiveStageFloor", "loadAllAnchors count = ${initial.size}")
+                    for (anchor in initial) {
+                        if (anchor.semantics == SemanticLabelType.FLOOR ||
+                            anchor.planeOrientation == PlaneOrientation.HORIZONTAL_UPWARD
+                        ) {
+                            knownPlanes[anchor.anchorUUID] = anchor
+                        }
+                    }
+                    evaluateAndApplyFloor()
+                }
+                collectorJob.join()
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                android.util.Log.w("ImmersiveStageFloor", "probeFloorPlane error", t)
+            }
         }
     }
 
