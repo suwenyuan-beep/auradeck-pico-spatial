@@ -27,7 +27,7 @@ class ControlPlaybackUseCase(
         } else {
             VinylTrack(
                 title = "等待后台音乐播放…",
-                artist = "可点击「一键后台唤起」启动网易云音乐或 QQ 音乐",
+                artist = "可点击「一键后台唤起」启动汽水音乐、网易云音乐或 QQ 音乐",
                 album = "黑胶唱片机遥控助手已就绪",
                 elapsed = "00:00 / 00:00",
                 coverHue = "#C85A32",

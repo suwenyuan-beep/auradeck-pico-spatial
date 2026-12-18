@@ -154,7 +154,7 @@ fun SpatialLyricWindowPanel(
                             color = Color(0xFFE5E7EB),
                         )
                         Text(
-                            text = "支持网易云音乐、QQ音乐车载蓝牙及本地 .lrc",
+                            text = "支持汽水音乐、网易云音乐、QQ 音乐车载蓝牙及本地 .lrc",
                             style = PicoTheme.typography.bodySmall,
                             color = Color(0xFF9CA3AF),
                         )

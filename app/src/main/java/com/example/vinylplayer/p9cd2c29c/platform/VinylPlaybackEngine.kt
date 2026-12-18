@@ -187,7 +187,24 @@ object VinylPlaybackEngine {
                 desktopLyricMode = savedLyricMode,
                 selectedVisualModel = savedVisualModel,
                 favoriteSongPaths = savedFavorites,
+                permissionGranted = repository.checkNotificationListenerAccess(),
             )
+        }
+        // Observe live NotificationListenerService connection changes so side-by-side PICO Settings toggles update UI immediately
+        appScope.launch {
+            MusicNotificationListenerService.isConnected.collect { connected ->
+                val granted = connected || repository.checkNotificationListenerAccess()
+                _state.update { cur ->
+                    if (cur.permissionGranted != granted) cur.copy(permissionGranted = granted) else cur
+                }
+            }
+        }
+    }
+
+    fun refreshNotificationPermission() {
+        val granted = repository.checkNotificationListenerAccess()
+        _state.update { cur ->
+            if (cur.permissionGranted != granted) cur.copy(permissionGranted = granted) else cur
         }
     }
 

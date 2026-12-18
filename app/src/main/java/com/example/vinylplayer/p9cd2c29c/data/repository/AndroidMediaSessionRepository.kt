@@ -15,6 +15,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
 import android.view.KeyEvent
+import androidx.core.app.NotificationManagerCompat
 
 import com.example.vinylplayer.p9cd2c29c.domain.model.DeckDataCaseSnapshot
 import com.example.vinylplayer.p9cd2c29c.data.source.NetEaseLyricFetcher
@@ -205,8 +206,10 @@ class AndroidMediaSessionRepository(
 
     override fun syncActiveSession(selectedSourceIndex: Int): DeckDataCaseSnapshot {
         val base = fallbackDelegate.syncActiveSession(selectedSourceIndex)
-        val context = appContext ?: return base
+        val realPermGranted = checkNotificationListenerAccess()
+        val context = appContext ?: return base.copy(permissionGranted = realPermGranted)
         val controller = findActiveController(context, selectedSourceIndex) ?: return base.copy(
+            permissionGranted = realPermGranted,
             systemVolume = readSystemVolumePercent(),
         )
 
@@ -409,14 +412,19 @@ class AndroidMediaSessionRepository(
     }
 
     override fun checkNotificationListenerAccess(): Boolean {
-        val context = appContext ?: return fallbackDelegate.checkNotificationListenerAccess()
+        val context = appContext ?: return false
         return runCatching {
-            val enabledListeners = Settings.Secure.getString(
-                context.contentResolver,
-                "enabled_notification_listeners",
-            ).orEmpty()
-            enabledListeners.contains(context.packageName) || MusicNotificationListenerService.isConnected.value
-        }.getOrDefault(fallbackDelegate.checkNotificationListenerAccess())
+            val enabledByCompat = NotificationManagerCompat
+                .getEnabledListenerPackages(context)
+                .contains(context.packageName)
+            val enabledBySecure = runCatching {
+                Settings.Secure.getString(
+                    context.contentResolver,
+                    "enabled_notification_listeners",
+                ).orEmpty().contains(context.packageName)
+            }.getOrDefault(false)
+            enabledByCompat || enabledBySecure || MusicNotificationListenerService.isConnected.value
+        }.getOrDefault(false)
     }
 
     override fun openNotificationListenerSettings(): Boolean {

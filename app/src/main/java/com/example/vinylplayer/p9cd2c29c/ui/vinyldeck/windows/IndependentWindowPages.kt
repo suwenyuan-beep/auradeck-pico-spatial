@@ -679,7 +679,7 @@ fun PlaylistStandaloneWindow(
             ) {
                 if (state.lyrics.isEmpty()) {
                     Text(
-                        text = state.carAvrcpLine.ifBlank { "暂无同步歌词\n播放本地 LRC 或网易云音乐时自动显示" },
+                        text = state.carAvrcpLine.ifBlank { "暂无同步歌词\n播放本地 LRC 或汽水音乐 / 网易云音乐 / QQ 音乐时自动显示" },
                         style = PicoTheme.typography.bodyMedium,
                         color = Color.White.copy(alpha = 0.72f),
                         textAlign = TextAlign.Center,

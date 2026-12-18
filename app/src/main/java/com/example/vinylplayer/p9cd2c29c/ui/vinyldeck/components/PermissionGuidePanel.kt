@@ -155,7 +155,7 @@ fun PermissionGuidePanel(
                 iconRes = R.drawable.ic_launch_external,
                 accentColor = Color(0xFFA855F7),
                 title = "媒体通知监听权限",
-                description = "用于同步网易云音乐 / QQ 音乐的歌名、封面、歌词与切歌控制，需在系统「通知使用权」中打开开关。",
+                description = "用于同步汽水音乐 / 网易云音乐 / QQ 音乐的歌名、封面、歌词与切歌控制，需在系统「通知使用权」中打开开关。",
                 isGranted = isNotificationPermissionGranted,
                 grantedLabel = "已开启 · 可同步外部播放器",
                 pendingLabel = "未开启 · 外部歌词无法同步",
@@ -183,7 +183,7 @@ fun PermissionGuidePanel(
                     .background(Color(0xFF38BDF8)),
             )
             Text(
-                text = "联动小贴士：在网易云音乐 / QQ 音乐设置中开启「车载蓝牙歌词」后，可与本应用双通道歌词实时互补。",
+                text = "联动小贴士：在汽水音乐 / 网易云音乐 / QQ 音乐设置中开启「车载蓝牙歌词」后，可与本应用双通道歌词实时互补。",
                 style = PicoTheme.typography.bodySmall,
                 color = Color.White.copy(alpha = 0.88f),
                 maxLines = 1,

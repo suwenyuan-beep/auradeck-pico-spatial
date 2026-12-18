@@ -358,7 +358,42 @@ fun CockpitTabView(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        // NetEase Cloud Music App Icon Button (No text, highlighted when active)
+                        // 1. Soda Music (汽水音乐) App Icon Button
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(
+                                    if (isSodaActive) Color(0x4400E5B4) else Color.White.copy(alpha = 0.12f),
+                                )
+                                .border(
+                                    width = if (isSodaActive) 2.dp else 1.dp,
+                                    color = if (isSodaActive) Color(0xFF00E5B4) else GlassBorder,
+                                    shape = RoundedCornerShape(10.dp),
+                                )
+                                .spatialHoverEffect()
+                                .clickable { onEvent(VinylDeckEvent.LaunchSodaMusicApp) }
+                                .padding(4.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (sodaIcon != null) {
+                                Image(
+                                    bitmap = sodaIcon,
+                                    contentDescription = "汽水音乐",
+                                    modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(7.dp)),
+                                    contentScale = ContentScale.Crop,
+                                )
+                            } else {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_soda_source),
+                                    contentDescription = "汽水音乐",
+                                    tint = Color.Unspecified,
+                                    modifier = Modifier.size(26.dp),
+                                )
+                            }
+                        }
+
+                        // 2. NetEase Cloud Music (网易云音乐) App Icon Button
                         Box(
                             modifier = Modifier
                                 .size(38.dp)
@@ -384,16 +419,16 @@ fun CockpitTabView(
                                     contentScale = ContentScale.Crop,
                                 )
                             } else {
-                                Icon(
+                                Image(
                                     painter = painterResource(R.drawable.ic_netease_source),
                                     contentDescription = "网易云音乐",
-                                    tint = if (isNeteaseActive) Color(0xFFFF4D4F) else Color.White,
-                                    modifier = Modifier.size(22.dp),
+                                    modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(7.dp)),
+                                    contentScale = ContentScale.Crop,
                                 )
                             }
                         }
 
-                        // QQ Music App Icon Button (No text, highlighted when active)
+                        // 3. QQ Music (QQ 音乐) App Icon Button
                         Box(
                             modifier = Modifier
                                 .size(38.dp)
@@ -424,41 +459,6 @@ fun CockpitTabView(
                                     contentDescription = "QQ 音乐",
                                     tint = Color.Unspecified,
                                     modifier = Modifier.size(26.dp),
-                                )
-                            }
-                        }
-
-                        // Soda Music (汽水音乐) App Icon Button (No text, highlighted when active)
-                        Box(
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(
-                                    if (isSodaActive) Color(0x4400E5B4) else Color.White.copy(alpha = 0.12f),
-                                )
-                                .border(
-                                    width = if (isSodaActive) 2.dp else 1.dp,
-                                    color = if (isSodaActive) Color(0xFF00E5B4) else GlassBorder,
-                                    shape = RoundedCornerShape(10.dp),
-                                )
-                                .spatialHoverEffect()
-                                .clickable { onEvent(VinylDeckEvent.LaunchSodaMusicApp) }
-                                .padding(4.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            if (sodaIcon != null) {
-                                Image(
-                                    bitmap = sodaIcon,
-                                    contentDescription = "汽水音乐",
-                                    modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(7.dp)),
-                                    contentScale = ContentScale.Crop,
-                                )
-                            } else {
-                                Icon(
-                                    painter = painterResource(R.drawable.ic_soda_source),
-                                    contentDescription = "汽水音乐",
-                                    tint = Color.Unspecified,
-                                    modifier = Modifier.size(24.dp),
                                 )
                             }
                         }
@@ -888,7 +888,7 @@ fun CockpitTabView(
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
                         Text(
-                            text = "通知监听权限未开启 · 外部网易云 / QQ 音乐歌名、歌词与切歌暂不可用",
+                            text = "通知监听权限未开启 · 外部汽水音乐 / 网易云音乐 / QQ 音乐歌名、歌词与切歌暂不可用",
                             style = PicoTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
                             color = Color.White,
                             modifier = Modifier.weight(1f),
@@ -2002,7 +2002,7 @@ fun SpatialSettingsTabView(
                 )
                 PermissionStatusRow(
                     title = "媒体通知监听权限",
-                    subtitle = "联动网易云 / QQ 音乐同步歌名、歌词、封面与切歌",
+                    subtitle = "联动汽水音乐 / 网易云音乐 / QQ 音乐同步歌名、歌词、封面与切歌",
                     isGranted = uiState.permissionGranted,
                     actionLabel = "前往开启",
                     onAction = onOpenNotificationPermission,

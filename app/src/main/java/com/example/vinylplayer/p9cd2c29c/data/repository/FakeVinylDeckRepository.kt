@@ -103,7 +103,7 @@ class FakeVinylDeckRepository : VinylDeckRepository {
                 lyricChannelIndex = 1,
                 currentTrackIndex = 0,
                 trackTitle = "等待后台音乐播放…",
-                trackArtist = "可点击「一键后台唤起」启动网易云音乐或 QQ 音乐",
+                trackArtist = "可点击「一键后台唤起」启动汽水音乐、网易云音乐或 QQ 音乐",
                 trackAlbum = "黑胶唱片机遥控助手已就绪",
                 trackElapsed = "00:00 / 00:00",
                 carAvrcpLine = "暂无车载蓝牙歌词推送，唤起音乐 App 播放后自动同步",

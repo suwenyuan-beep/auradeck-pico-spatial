@@ -148,7 +148,7 @@ fun VinylTurntableColumn(
                     )
                 },
                 modifier = Modifier.semantics {
-                    contentDescription = "当后台未运行网易云音乐或QQ音乐时一键在后台唤起"
+                    contentDescription = "当后台未运行汽水音乐、网易云音乐或 QQ 音乐时一键在后台唤起"
                 },
             ) {
                 Text(text = "一键后台唤起音源")

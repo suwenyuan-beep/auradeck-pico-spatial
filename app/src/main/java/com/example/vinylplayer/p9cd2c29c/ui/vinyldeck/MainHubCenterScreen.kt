@@ -25,6 +25,7 @@ import com.example.vinylplayer.p9cd2c29c.ui.vinyldeck.components.SharedPlatterCl
 import com.example.vinylplayer.p9cd2c29c.ui.vinyldeck.windows.LocalPlaylistStandaloneWindow
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.app.ActivityCompat
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -174,6 +175,14 @@ fun MainHubCenterScreen(
             ContextCompat.checkSelfPermission(context, audioPermission) == PackageManager.PERMISSION_GRANTED,
         )
     }
+    var hasNotificationPermission by remember {
+        mutableStateOf(
+            NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName) ||
+                com.example.vinylplayer.p9cd2c29c.platform.MusicNotificationListenerService.isConnected.value,
+        )
+    }
+    val listenerConnected by com.example.vinylplayer.p9cd2c29c.platform.MusicNotificationListenerService.isConnected.collectAsState()
+    val effectiveNotificationPermission = hasNotificationPermission || listenerConnected || uiState.permissionGranted
     val requestAudioPermission: () -> Unit = {
         val activity = context as? Activity
         if (activity != null) {
@@ -186,7 +195,7 @@ fun MainHubCenterScreen(
     }
     var showFirstUsePermissionDialog by remember {
         val alreadyPrompted = prefs.getBoolean("first_launch_permission_prompted", false)
-        val missingAny = !hasLocalAudioPermission || !uiState.permissionGranted
+        val missingAny = !hasLocalAudioPermission || !hasNotificationPermission
         mutableStateOf(!alreadyPrompted && missingAny)
     }
 
@@ -198,6 +207,9 @@ fun MainHubCenterScreen(
                     viewModel.onEvent(VinylDeckEvent.RescanLocalMusic)
                 }
                 hasLocalAudioPermission = grantedNow
+                hasNotificationPermission =
+                    NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName) ||
+                    com.example.vinylplayer.p9cd2c29c.platform.MusicNotificationListenerService.isConnected.value
                 viewModel.onEvent(VinylDeckEvent.GoPermissionGuide)
             }
         }
@@ -262,6 +274,27 @@ fun MainHubCenterScreen(
     }
     var showSourceLauncherSheet by remember { mutableStateOf(false) }
     var showPermissionGuideSheet by remember { mutableStateOf(false) }
+
+    // In PICO Shared Space multi-window mode, toggling a switch in the side-by-side System Settings window
+    // does NOT pause/resume our Spatial Window. Poll lightly while permission UI is open so status flips live!
+    LaunchedEffect(showFirstUsePermissionDialog, showPermissionGuideSheet, showSourceLauncherSheet) {
+        if (showFirstUsePermissionDialog || showPermissionGuideSheet || showSourceLauncherSheet) {
+            while (true) {
+                val audioNow = ContextCompat.checkSelfPermission(context, audioPermission) == PackageManager.PERMISSION_GRANTED
+                if (audioNow && !hasLocalAudioPermission) {
+                    viewModel.onEvent(VinylDeckEvent.RescanLocalMusic)
+                }
+                hasLocalAudioPermission = audioNow
+                val notifNow = NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName) ||
+                    com.example.vinylplayer.p9cd2c29c.platform.MusicNotificationListenerService.isConnected.value
+                if (notifNow != hasNotificationPermission) {
+                    hasNotificationPermission = notifNow
+                    VinylPlaybackEngine.refreshNotificationPermission()
+                }
+                delay(800L)
+            }
+        }
+    }
     var toastMessage by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(toastMessage) {
@@ -418,8 +451,8 @@ fun MainHubCenterScreen(
 
                                             PermissionStatusRow(
                                                 title = "媒体通知监听权限",
-                                                subtitle = "联动网易云 / QQ 音乐同步歌名、歌词、封面与切歌",
-                                                isGranted = uiState.permissionGranted,
+                                                subtitle = "联动汽水音乐 / 网易云音乐 / QQ 音乐同步歌名、歌词、封面与切歌",
+                                                isGranted = effectiveNotificationPermission,
                                                 actionLabel = "前往开启",
                                                 onAction = { viewModel.onEvent(VinylDeckEvent.GrantNotificationAccess) },
                                             )
@@ -490,7 +523,7 @@ fun MainHubCenterScreen(
                                             onDismissResetSessionConfirm = { viewModel.onEvent(VinylDeckEvent.DismissResetSessionConfirm) },
                                             onConfirmResetSession = { viewModel.onEvent(VinylDeckEvent.ConfirmResetSession) },
                                             hasLocalAudioPermission = hasLocalAudioPermission,
-                                            isNotificationPermissionGranted = uiState.permissionGranted,
+                                            isNotificationPermissionGranted = effectiveNotificationPermission,
                                             onRequestLocalAudioPermission = requestAudioPermission,
                                         )
                                     }
@@ -512,7 +545,7 @@ fun MainHubCenterScreen(
                                         onLaunchSodaMusicApp = { viewModel.onEvent(VinylDeckEvent.LaunchSodaMusicApp) },
                                         onLaunchCustomPackage = { pkg -> viewModel.onEvent(VinylDeckEvent.LaunchCustomPackage(pkg)) },
                                         onWakeActiveSource = { viewModel.onEvent(VinylDeckEvent.LaunchBackgroundSource) },
-                                        isPermissionGranted = uiState.permissionGranted,
+                                        isPermissionGranted = effectiveNotificationPermission,
                                         activeSourceName = uiState.activeSourceName,
                                         onOpenNotificationPermission = { viewModel.onEvent(VinylDeckEvent.GrantNotificationAccess) },
                                     )

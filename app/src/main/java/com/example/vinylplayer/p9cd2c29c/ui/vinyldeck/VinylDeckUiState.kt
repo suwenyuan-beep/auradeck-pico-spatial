@@ -89,7 +89,7 @@ data class VinylDeckUiState(
     val activeSourceName: String = "网易云音乐 (后台待命)",
     val activePackageName: String = "com.netease.cloudmusic",
     val sourceSessionStatus: String = "未连接活跃播放 · 等待音乐信号",
-    val permissionGranted: Boolean = true,
+    val permissionGranted: Boolean = false,
     val isPlaying: Boolean = false,
     val rpmText: String = "0 RPM · 唱臂未落轨",
     val systemVolume: Int = 68,

@@ -398,7 +398,7 @@ data class InstalledPlayerScanResult(
 data class ResetConfirmationSpec(
     val transitionId: String = "reset-session-with-confirm",
     val title: String = "重置后台媒体会话绑定",
-    val body: String = "将断开当前绑定的网易云音乐 / QQ 音乐 MediaController 会话并清空本地 LRC 歌词缓存，随后重新扫描后台活跃播放器。是否继续？",
+    val body: String = "将断开当前绑定的汽水音乐 / 网易云音乐 / QQ 音乐 MediaController 会话并清空本地 LRC 歌词缓存，随后重新扫描后台活跃播放器。是否继续？",
     val confirmLabel: String = "确认重置",
     val cancelLabel: String = "取消",
 )

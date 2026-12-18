@@ -216,6 +216,21 @@ fun SourceLauncherPanel(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
             ) {
+                val sodaActive = activeSourceName.contains("汽水")
+                SourceAppPrimaryCard(
+                    title = "汽水音乐",
+                    subtitle = when {
+                        sodaActive -> "后台运行中 · 正在同步歌词与封面"
+                        sodaCandidate != null -> "已安装 · 点击一键唤起并连接"
+                        else -> "未检测到安装 · 点击尝试唤起"
+                    },
+                    badgeColor = Color(0xFF00E5B4),
+                    buttonText = if (sodaActive) "切回应用" else "一键打开",
+                    isPrimaryHighlight = sodaActive,
+                    onClick = onLaunchSodaMusicApp,
+                    modifier = Modifier.weight(1f),
+                )
+
                 val neteaseActive = activeSourceName.contains("网易云")
                 SourceAppPrimaryCard(
                     title = "网易云音乐",
@@ -243,21 +258,6 @@ fun SourceLauncherPanel(
                     buttonText = if (qqActive) "切回应用" else "一键打开",
                     isPrimaryHighlight = qqActive,
                     onClick = onLaunchQqMusicApp,
-                    modifier = Modifier.weight(1f),
-                )
-
-                val sodaActive = activeSourceName.contains("汽水")
-                SourceAppPrimaryCard(
-                    title = "汽水音乐",
-                    subtitle = when {
-                        sodaActive -> "后台运行中 · 正在同步歌词与封面"
-                        sodaCandidate != null -> "已安装 · 点击一键唤起并连接"
-                        else -> "未检测到安装 · 点击尝试唤起"
-                    },
-                    badgeColor = Color(0xFF00E5B4),
-                    buttonText = if (sodaActive) "切回应用" else "一键打开",
-                    isPrimaryHighlight = sodaActive,
-                    onClick = onLaunchSodaMusicApp,
                     modifier = Modifier.weight(1f),
                 )
             }
